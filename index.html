@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Health Mission Run - AI พลศึกษา</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; padding: 0;
+            font-family: 'Sarabun', sans-serif;
+            background: #e8f5e9; color: #333; overflow: hidden;
+        }
+        #main-menu, #end-screen {
+            position: absolute; top: 0; left: 0; width: 100vw; height: 100vh;
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            background: radial-gradient(circle, #81C784 0%, #2E7D32 100%); color: white; z-index: 100;
+        }
+        h1 { font-size: 3.5rem; margin-bottom: 10px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5); text-align: center; }
+        .btn {
+            background: #FF9800; color: white; border: none; padding: 15px 40px;
+            font-size: 1.4rem; border-radius: 30px; cursor: pointer; margin: 8px;
+            font-family: 'Sarabun', sans-serif; font-weight: 700;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3); transition: transform 0.2s;
+        }
+        .btn:hover { transform: scale(1.05); background: #F57C00; }
+        .btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+
+        #game-container { position: relative; width: 100vw; height: 100vh; display: none; background: #000; }
+        video { position: absolute; width: 100%; height: 100%; object-fit: cover; display: none; transform: scaleX(-1); }
+        /* Canvas ไม่ mirror — เราจัดการการ flip เองใน code */
+        canvas { position: absolute; width: 100%; height: 100%; object-fit: cover; }
+
+        #ui-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        .top-bar { display: flex; justify-content: space-between; padding: 20px 40px; font-size: 1.8rem; font-weight: bold; color: white; text-shadow: 2px 2px 4px #000; }
+        #instruction {
+            position: absolute; top: 18%; left: 50%; transform: translateX(-50%);
+            background: rgba(255,255,255,0.93); color: #000; padding: 16px 40px;
+            border-radius: 20px; font-size: 2rem; font-weight: bold; text-align: center;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3); border: 5px solid #FF9800;
+            font-family: 'Sarabun', sans-serif; white-space: pre-line;
+            max-width: 80vw; line-height: 1.5;
+        }
+        #effect-overlay {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 5rem; font-weight: bold; display: none; text-shadow: 0 0 20px #fff;
+            font-family: 'Sarabun', sans-serif; text-align: center; white-space: nowrap;
+        }
+
+        /* Health mode answer popup */
+        #health-choices {
+            position: absolute; bottom: 80px; left: 50%; transform: translateX(-50%);
+            display: none; flex-direction: column; gap: 10px; pointer-events: auto;
+            z-index: 20; min-width: 320px; max-width: 90vw;
+        }
+        .health-choice-btn {
+            background: rgba(255,255,255,0.92); color: #111; border: 3px solid #fff;
+            padding: 12px 24px; font-size: 1.3rem; border-radius: 12px;
+            cursor: pointer; font-family: 'Sarabun', sans-serif; font-weight: 700;
+            transition: background 0.15s;
+        }
+        .health-choice-btn:hover { background: #FFF9C4; }
+        .health-choice-btn.correct { background: #C8E6C9; border-color: #4CAF50; }
+        .health-choice-btn.wrong   { background: #FFCDD2; border-color: #F44336; }
+
+        #teacher-settings {
+            background: white; color: black; padding: 20px; border-radius: 10px;
+            margin-top: 20px; text-align: left; display: none; font-size: 1rem;
+        }
+        #teacher-settings label { display: block; margin-bottom: 10px; }
+        #teacher-settings input, #teacher-settings select { margin-left: 8px; }
+    </style>
+</head>
+<body>
+
+<div id="main-menu">
+    <h1>🏃 Health Mission Run 🎯</h1>
+    <p style="font-size: 1.4rem; margin-bottom: 20px;">AI ตรวจจับการเคลื่อนไหว วิชาพลศึกษา</p>
+    <div class="btn-row">
+        <button class="btn" onclick="startGame('normal')">▶️ โหมดปกติ (วิ่งสี)</button>
+        <button class="btn" style="background:#2196F3;" onclick="startGame('math')">🔢 โหมดคณิตศาสตร์</button>
+        <button class="btn" style="background:#E91E63;" onclick="startGame('health')">❤️ โหมดสุขศึกษา ม.ต้น</button>
+    </div>
+    <button class="btn" style="background:#9C27B0; font-size:1rem; margin-top:10px;" onclick="toggleTeacherMode()">⚙️ โหมดครูผู้สอน</button>
+
+    <div id="teacher-settings">
+        <label>เวลาแข่งขัน (วินาที): <input type="number" id="set-time" value="60" style="width:70px;"></label>
+        <label>จำนวนกรวยจำลอง:
+            <select id="set-cones">
+                <option value="2">2 (ซ้าย-ขวา)</option>
+                <option value="4" selected>4 (4 มุม)</option>
+            </select>
+        </label>
+    </div>
+</div>
+
+<div id="game-container">
+    <video id="video" autoplay playsinline></video>
+    <canvas id="canvas"></canvas>
+    <div id="ui-layer">
+        <div class="top-bar">
+            <div id="score-display">🏆 คะแนน: 0</div>
+            <div id="time-display">⏱️ เวลา: 60s</div>
+        </div>
+        <div id="instruction">รอสักครู่... AI กำลังโหลด</div>
+        <div id="effect-overlay">✅ ยอดเยี่ยม!</div>
+    </div>
+    <div id="health-choices"></div>
+</div>
+
+<div id="end-screen" style="display:none;">
+    <h1>🏆 สรุปผลการวิ่ง</h1>
+    <h2 id="final-score" style="font-size: 3rem; color: #FFD700;">คะแนนรวม: 0</h2>
+    <p id="final-stats" style="font-size: 1.5rem;"></p>
+    <br>
+    <button class="btn" onclick="location.reload()">🔄 เล่นอีกครั้ง</button>
+</div>
+
+<script>
+// ============================================================
+// คำถามสุขศึกษา ม.ต้น (ม.1-ม.3)
+// ============================================================
+const healthQuestions = [
+    // หมวดร่างกายและพัฒนาการ
+    { q: "ข้อใดคือสาเหตุหลักของโรคอ้วน?", choices: ["กินอาหารมากเกินและขาดการออกกำลังกาย","ดื่มน้ำมากเกินไป","นอนหลับนานเกินไป","ออกกำลังกายหนักเกินไป"], ans: 0 },
+    { q: "ฮอร์โมนใดทำให้เกิดวัยรุ่นในเพศชาย?", choices: ["เอสโตรเจน","โปรเจสเตอโรน","เทสโทสเตอโรน","อินซูลิน"], ans: 2 },
+    { q: "วัยรุ่นหญิงควรได้รับธาตุเหล็กเพิ่มขึ้นเพราะ?", choices: ["ร่างกายสูงขึ้น","มีประจำเดือน","ออกกำลังกายมาก","ผิวพรรณดีขึ้น"], ans: 1 },
+    { q: "อาหารกลุ่มใดให้พลังงานมากที่สุดต่อกรัม?", choices: ["คาร์โบไฮเดรต","โปรตีน","ไขมัน","วิตามิน"], ans: 2 },
+    { q: "BMI ปกติของวัยรุ่นอยู่ในช่วงใด?", choices: ["10–15","18.5–24.9","30–35","ขึ้นอยู่กับเพศ"], ans: 1 },
+    // หมวดการออกกำลังกาย
+    { q: "การออกกำลังกายแบบใดช่วยเพิ่มความแข็งแรงของกล้ามเนื้อ?", choices: ["แอโรบิค","โยคะ","ยกน้ำหนัก","การเดิน"], ans: 2 },
+    { q: "ควรออกกำลังกายแบบแอโรบิคอย่างน้อยกี่นาทีต่อวัน?", choices: ["10 นาที","30 นาที","60 นาที","90 นาที"], ans: 1 },
+    { q: "ชีพจรขณะออกกำลังกายสูงสุดที่ปลอดภัยคำนวณอย่างไร?", choices: ["อายุ × 2","220 − อายุ","200 − น้ำหนัก","อายุ + 100"], ans: 1 },
+    { q: "ข้อใดเป็นประโยชน์ของการอบอุ่นร่างกาย (Warm-up)?", choices: ["เพิ่มน้ำหนักตัว","ลดความเสี่ยงบาดเจ็บ","ทำให้ง่วงนอน","ลดความยืดหยุ่น"], ans: 1 },
+    { q: "กีฬาประเภทใดช่วยพัฒนาความยืดหยุ่นของร่างกาย?", choices: ["ฟุตบอล","ยิมนาสติก","วอลเลย์บอล","บาสเกตบอล"], ans: 1 },
+    // หมวดสุขอนามัย
+    { q: "ควรแปรงฟันอย่างน้อยกี่ครั้งต่อวัน?", choices: ["1 ครั้ง","2 ครั้ง","3 ครั้ง","ทุกชั่วโมง"], ans: 1 },
+    { q: "โรคใดติดต่อทางการสัมผัสและใกล้ชิด?", choices: ["มาลาเรีย","ไข้เลือดออก","เริม","วัณโรค"], ans: 2 },
+    { q: "ข้อใดเป็นวิธีป้องกันไข้หวัดใหญ่ที่ดีที่สุด?", choices: ["กินยาปฏิชีวนะ","ฉีดวัคซีน","ดื่มน้ำผลไม้","นอนพักมากๆ"], ans: 1 },
+    { q: "สารเสพติดชนิดใดพบในบุหรี่?", choices: ["แอลกอฮอล์","นิโคติน","คาเฟอีน","ฝิ่น"], ans: 1 },
+    { q: "การล้างมือควรใช้เวลาอย่างน้อยกี่วินาที?", choices: ["5 วินาที","20 วินาที","60 วินาที","2 นาที"], ans: 1 },
+    // หมวดสุขภาพจิต
+    { q: "วิธีใดช่วยลดความเครียดได้ดีที่สุด?", choices: ["เล่นโทรศัพท์ทั้งคืน","ออกกำลังกายและพักผ่อนเพียงพอ","กินของหวาน","อยู่คนเดียว"], ans: 1 },
+    { q: "สัญญาณอะไรบอกว่าเพื่อนอาจมีภาวะซึมเศร้า?", choices: ["ชอบหัวเราะ","แยกตัว เบื่อหน่าย ไม่อยากทำกิจกรรม","กินจุขึ้น","นอนน้อยลง"], ans: 1 },
+    { q: "เมื่อรู้สึกโกรธมาก ควรทำอะไรก่อน?", choices: ["โต้เถียงทันที","หายใจลึกๆ และนับ 1-10","ร้องไห้","วิ่งหนี"], ans: 1 },
+    // หมวดความปลอดภัย
+    { q: "เมื่อพบผู้บาดเจ็บหมดสติควรทำอะไรเป็นอันดับแรก?", choices: ["ให้น้ำดื่ม","โทรแจ้งหน่วยฉุกเฉิน 1669","ขยับร่างกายผู้บาดเจ็บ","รอให้ฟื้น"], ans: 1 },
+    { q: "หมายเลขโทรศัพท์แจ้งเหตุฉุกเฉินการแพทย์ในไทยคือ?", choices: ["191","199","1669","1337"], ans: 2 },
+    { q: "CPR ย่อมาจากอะไร?", choices: ["Careful Pulse Routine","Cardiopulmonary Resuscitation","Cardio Patient Recovery","Central Pressure Response"], ans: 1 },
+    // หมวดโภชนาการ
+    { q: "วิตามิน C พบมากในอาหารชนิดใด?", choices: ["ข้าว","เนื้อหมู","มะนาว ส้ม ฝรั่ง","นม"], ans: 2 },
+    { q: "ควรดื่มน้ำสะอาดอย่างน้อยกี่ลิตรต่อวัน?", choices: ["0.5 ลิตร","1 ลิตร","2 ลิตร","5 ลิตร"], ans: 2 },
+    { q: "อาหารกลุ่มใดช่วยสร้างและซ่อมแซมกล้ามเนื้อ?", choices: ["คาร์โบไฮเดรต","โปรตีน","ไขมัน","แร่ธาตุ"], ans: 1 },
+    { q: "เครื่องดื่มชูกำลังที่ดีที่สุดหลังออกกำลังกายคือ?", choices: ["น้ำอัดลม","น้ำเปล่า","เบียร์","กาแฟ"], ans: 1 },
+];
+
+// ============================================================
+let score = 0, timeLeft = 60, gameActive = false, currentMode = 'normal';
+let touchCount = 0, countdownTimer;
+let zones = [], currentTarget = null, cooldown = false;
+let currentHealthQ = null, healthAnswered = false;
+
+const mainMenu    = document.getElementById('main-menu');
+const gameContainer = document.getElementById('game-container');
+const endScreen   = document.getElementById('end-screen');
+const scoreDisplay = document.getElementById('score-display');
+const timeDisplay  = document.getElementById('time-display');
+const instruction  = document.getElementById('instruction');
+const effectOverlay = document.getElementById('effect-overlay');
+const healthChoicesEl = document.getElementById('health-choices');
+
+const videoElement  = document.getElementById('video');
+const canvasElement = document.getElementById('canvas');
+const canvasCtx    = canvasElement.getContext('2d');
+
+function resizeCanvas() {
+    canvasElement.width  = window.innerWidth;
+    canvasElement.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function toggleTeacherMode() {
+    const el = document.getElementById('teacher-settings');
+    el.style.display = el.style.display === 'block' ? 'none' : 'block';
+}
+
+function setupZones() {
+    const n = parseInt(document.getElementById('set-cones').value);
+    if (n === 2) {
+        zones = [
+            { id:'red',    color:'#E53935', label:'แดง',    name:'🔴 กรวยสีแดง',   x:0.2, y:0.5 },
+            { id:'blue',   color:'#1E88E5', label:'น้ำเงิน',name:'🔵 กรวยสีน้ำเงิน',x:0.8, y:0.5 },
+        ];
+    } else {
+        zones = [
+            { id:'red',    color:'#E53935', label:'แดง',    name:'🔴 กรวยสีแดง',   x:0.2, y:0.28 },
+            { id:'blue',   color:'#1E88E5', label:'น้ำเงิน',name:'🔵 กรวยสีน้ำเงิน',x:0.8, y:0.28 },
+            { id:'yellow', color:'#F9A825', label:'เหลือง', name:'🟡 กรวยสีเหลือง', x:0.2, y:0.78 },
+            { id:'green',  color:'#43A047', label:'เขียว',  name:'🟢 กรวยสีเขียว',  x:0.8, y:0.78 },
+        ];
+    }
+}
+
+// ============================================================
+// เริ่มเกม
+// ============================================================
+async function startGame(mode) {
+    currentMode = mode;
+    timeLeft = parseInt(document.getElementById('set-time').value);
+    score = 0; touchCount = 0; cooldown = false; healthAnswered = false;
+
+    setupZones();
+    mainMenu.style.display = 'none';
+    gameContainer.style.display = 'block';
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => { if (gameActive) await pose.send({ image: videoElement }); },
+        width: 640, height: 480
+    });
+    camera.start();
+
+    instruction.innerText = 'กำลังเชื่อมต่อ AI...';
+
+    setTimeout(() => {
+        gameActive = true;
+        nextTarget();
+        startTimer();
+    }, 3000);
+}
+
+// ============================================================
+// สุ่มโจทย์ถัดไป
+// ============================================================
+function nextTarget() {
+    if (!gameActive) return;
+    healthChoicesEl.style.display = 'none';
+    healthAnswered = false;
+
+    const randomZone = zones[Math.floor(Math.random() * zones.length)];
+    currentTarget = randomZone;
+
+    if (currentMode === 'normal') {
+        instruction.style.borderColor = randomZone.color;
+        instruction.innerText = `วิ่งไปแตะ\n${randomZone.name}`;
+
+    } else if (currentMode === 'math') {
+        const targetIndex = zones.indexOf(randomZone) + 1;
+        const a = Math.floor(Math.random() * 5);
+        const b = targetIndex - a;
+        const problem = b >= 0 ? `${a} + ${b} = ?` : `${a} - ${Math.abs(b)} = ?`;
+        instruction.style.borderColor = '#FF9800';
+        instruction.innerText = `โจทย์: ${problem}\nวิ่งไปกรวยหมายเลข ${targetIndex}`;
+
+    } else if (currentMode === 'health') {
+        // สุ่มคำถามสุขศึกษา
+        currentHealthQ = healthQuestions[Math.floor(Math.random() * healthQuestions.length)];
+        instruction.style.borderColor = '#E91E63';
+        instruction.innerText = `❤️ ${currentHealthQ.q}`;
+        showHealthChoices(currentHealthQ);
+    }
+}
+
+// ============================================================
+// แสดงตัวเลือกสุขศึกษา
+// ============================================================
+function showHealthChoices(q) {
+    healthChoicesEl.innerHTML = '';
+    q.choices.forEach((c, i) => {
+        const btn = document.createElement('button');
+        btn.className = 'health-choice-btn';
+        btn.innerText = `${['ก','ข','ค','ง'][i]}. ${c}`;
+        btn.onclick = () => handleHealthAnswer(i, btn);
+        healthChoicesEl.appendChild(btn);
+    });
+    healthChoicesEl.style.display = 'flex';
+}
+
+function handleHealthAnswer(chosenIndex, btn) {
+    if (healthAnswered) return;
+    healthAnswered = true;
+
+    const buttons = healthChoicesEl.querySelectorAll('.health-choice-btn');
+    buttons.forEach((b, i) => {
+        if (i === currentHealthQ.ans) b.classList.add('correct');
+        else if (i === chosenIndex) b.classList.add('wrong');
+        b.onclick = null;
+    });
+
+    if (chosenIndex === currentHealthQ.ans) {
+        score += 15; touchCount++;
+        updateScore();
+        showEffect('✅ ถูกต้อง! +15', '#4CAF50');
+        // ยังต้องวิ่งไปแตะกรวยด้วย
+        instruction.innerText = `✅ ตอบถูก!\nตอนนี้วิ่งไปแตะ ${currentTarget.name}`;
+    } else {
+        showEffect('❌ ผิด!', '#F44336');
+        setTimeout(() => {
+            cooldown = false;
+            nextTarget();
+        }, 1500);
+    }
+}
+
+// ============================================================
+// ระบบจับเวลา
+// ============================================================
+function startTimer() {
+    countdownTimer = setInterval(() => {
+        timeLeft--;
+        timeDisplay.innerText = `⏱️ เวลา: ${timeLeft}s`;
+        if (timeLeft % 20 === 0 && timeLeft > 0) {
+            showEffect('🌟 BONUS! +20', '#FFD700');
+            score += 20; updateScore();
+        }
+        if (timeLeft <= 0) endGame();
+    }, 1000);
+}
+
+function endGame() {
+    gameActive = false;
+    clearInterval(countdownTimer);
+    gameContainer.style.display = 'none';
+    endScreen.style.display = 'flex';
+    document.getElementById('final-score').innerText = `คะแนนรวม: ${score}`;
+    const total = parseInt(document.getElementById('set-time').value);
+    const avg = touchCount > 0 ? (total / touchCount).toFixed(2) : 0;
+    document.getElementById('final-stats').innerText =
+        `สำเร็จ: ${touchCount} ครั้ง | เฉลี่ย: ${avg} วิ/ครั้ง`;
+}
+
+function updateScore() { scoreDisplay.innerText = `🏆 คะแนน: ${score}`; }
+
+function showEffect(text, color) {
+    effectOverlay.innerText = text;
+    effectOverlay.style.color = color;
+    effectOverlay.style.display = 'block';
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.frequency.value = text.includes('✅') ? 800 : 300;
+        osc.connect(ctx.destination);
+        osc.start(); osc.stop(ctx.currentTime + 0.1);
+    } catch(e) {}
+    setTimeout(() => { effectOverlay.style.display = 'none'; }, 1200);
+}
+
+// ============================================================
+// MediaPipe Pose
+// ============================================================
+const pose = new Pose({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}` });
+pose.setOptions({ modelComplexity: 0, smoothLandmarks: true, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+pose.onResults(onResults);
+
+// ============================================================
+// ฟังก์ชันวาด — แก้ปัญหา mirror
+// Canvas ไม่ถูก CSS mirror แล้ว แต่ภาพจากกล้องต้อง flip เอง
+// ข้อความและตัวเลขจึงถูกต้อง
+// ============================================================
+function drawTextMirrored(ctx, text, x, y) {
+    // เมื่อ canvas ถูก flip ด้วย scale(-1,1) สำหรับภาพ ข้อความต้อง unflip
+    ctx.save();
+    ctx.scale(-1, 1);
+    ctx.fillText(text, -x, y);
+    ctx.restore();
+}
+
+function onResults(results) {
+    if (!gameActive) return;
+
+    const W = canvasElement.width;
+    const H = canvasElement.height;
+
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, W, H);
+
+    // วาดภาพกล้อง — flip แนวนอนเพื่อให้เป็น mirror สำหรับผู้เล่น
+    canvasCtx.save();
+    canvasCtx.translate(W, 0);
+    canvasCtx.scale(-1, 1);
+    canvasCtx.drawImage(results.image, 0, 0, W, H);
+    canvasCtx.restore();
+
+    // วาดกรวยและข้อความ — ไม่ต้อง flip (ข้อความถูกต้อง)
+    zones.forEach((z, index) => {
+        // ตำแหน่งกรวย: กล้อง mirror ดังนั้น x ของผู้เล่นด้านซ้ายจริงๆ คือ x สูง
+        // เราวางกรวยในพิกัด "โลกจริง" (ไม่ mirror) เพื่อให้ผู้เล่นเห็นตรงตำแหน่ง
+        const zx = z.x * W;
+        const zy = z.y * H;
+
+        // วงกลมกรวย
+        canvasCtx.beginPath();
+        canvasCtx.arc(zx, zy, 65, 0, 2 * Math.PI);
+        canvasCtx.fillStyle = z.color;
+        canvasCtx.globalAlpha = 0.55;
+        canvasCtx.fill();
+        canvasCtx.globalAlpha = 1.0;
+        canvasCtx.strokeStyle = z === currentTarget ? '#FFD700' : 'white';
+        canvasCtx.lineWidth = z === currentTarget ? 5 : 2;
+        canvasCtx.stroke();
+
+        // ข้อความในกรวย
+        canvasCtx.fillStyle = '#fff';
+        canvasCtx.font = `bold 26px 'Sarabun', sans-serif`;
+        canvasCtx.textAlign = 'center';
+        canvasCtx.textBaseline = 'middle';
+        const label = currentMode === 'math' ? (index + 1).toString() : z.label;
+        canvasCtx.fillText(label, zx, zy);
+    });
+
+    // ตรวจจับการแตะกรวย
+    if (results.poseLandmarks && currentTarget && !cooldown) {
+        const isHealthMode = currentMode === 'health';
+        // ในโหมดสุขศึกษา ต้องตอบคำถามก่อนถึงจะแตะได้
+        const canTouch = !isHealthMode || (isHealthMode && healthAnswered);
+
+        if (canTouch) {
+            const checkPoints = [15, 16, 19, 20];
+            let hit = false;
+
+            for (let i of checkPoints) {
+                const lm = results.poseLandmarks[i];
+                if (lm) {
+                    // landmark.x จาก mediapipe คือ 0=ซ้าย, 1=ขวาของกล้อง
+                    // เนื่องจากเรา mirror ภาพ ต้อง flip x ของ landmark ด้วย
+                    const lmX = 1 - lm.x;
+                    const lmY = lm.y;
+                    const dist = Math.sqrt(Math.pow(lmX - currentTarget.x, 2) + Math.pow(lmY - currentTarget.y, 2));
+                    if (dist < 0.12) { hit = true; break; }
+                }
+            }
+
+            if (hit) {
+                cooldown = true;
+                if (!isHealthMode) { score += 10; touchCount++; updateScore(); }
+                showEffect('✅ ถูกต้อง!' + (isHealthMode ? '' : ' +10'), '#4CAF50');
+                setTimeout(() => { cooldown = false; nextTarget(); }, 1000);
+            }
+        }
+    }
+
+    canvasCtx.restore();
+}
+</script>
+</body>
+</html>
